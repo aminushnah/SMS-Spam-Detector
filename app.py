@@ -99,19 +99,13 @@ def get_model_bundle():
 bundle = get_model_bundle()
 
 
-def get_combined_evaluation(base_evaluation: dict, session_checks: list[dict]) -> dict:
-    """Combine held-out NB metrics with live-session checks (verified ground truth + live totals)."""
-    combined = {
-        "tn": int(base_evaluation["tn"]),
-        "fp": int(base_evaluation["fp"]),
-        "fn": int(base_evaluation["fn"]),
-        "tp": int(base_evaluation["tp"]),
-    }
-
-    live_verified = 0
+def get_live_only_evaluation(session_checks: list[dict], maj_acc: float) -> dict:
+    """Compute evaluation metrics, confusion matrix, and class counts strictly for live session checks."""
+    tn = fp = fn = tp = 0
     live_total = 0
     live_spam_preds = 0
     live_ham_preds = 0
+    live_verified = 0
 
     for item in session_checks:
         predicted = (item.get("result") or {}).get("label")
@@ -132,39 +126,42 @@ def get_combined_evaluation(base_evaluation: dict, session_checks: list[dict]) -
 
         live_verified += 1
         if ground_truth == "ham" and predicted == "ham":
-            combined["tn"] += 1
+            tn += 1
         elif ground_truth == "ham" and predicted == "spam":
-            combined["fp"] += 1
+            fp += 1
         elif ground_truth == "spam" and predicted == "ham":
-            combined["fn"] += 1
+            fn += 1
         else:
-            combined["tp"] += 1
+            tp += 1
 
-    tn, fp, fn, tp = combined["tn"], combined["fp"], combined["fn"], combined["tp"]
-    cm_total = tn + fp + fn + tp
-    accuracy = (tn + tp) / cm_total if cm_total else 0.0
-    precision = tp / (tp + fp) if (tp + fp) else 0.0
-    recall = tp / (tp + fn) if (tp + fn) else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
-
-    combined.update(
-        {
-            "accuracy": round(accuracy, 4),
-            "accuracy_pct": round(accuracy * 100, 2),
-            "precision": round(precision, 4),
-            "precision_pct": round(precision * 100, 2),
-            "recall": round(recall, 4),
-            "recall_pct": round(recall * 100, 2),
-            "f1": round(f1, 4),
-            "f1_pct": round(f1 * 100, 2),
-            "total_evaluated": cm_total,
-            "live_verified": live_verified,
-            "live_total": live_total,
-            "live_spam_preds": live_spam_preds,
-            "live_ham_preds": live_ham_preds,
-        }
+    accuracy = ((tn + tp) / live_verified) if live_verified else None
+    precision = (tp / (tp + fp)) if (tp + fp) else None
+    recall = (tp / (tp + fn)) if (tp + fn) else None
+    f1 = (
+        (2 * precision * recall / (precision + recall))
+        if (precision is not None and recall is not None and (precision + recall) > 0)
+        else (0.0 if (precision is not None and recall is not None) else None)
     )
-    return combined
+
+    return {
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "tp": tp,
+        "live_total": live_total,
+        "live_verified": live_verified,
+        "live_spam_preds": live_spam_preds,
+        "live_ham_preds": live_ham_preds,
+        "accuracy": round(accuracy, 4) if accuracy is not None else None,
+        "accuracy_pct": round(accuracy * 100, 2) if accuracy is not None else None,
+        "precision": round(precision, 4) if precision is not None else None,
+        "precision_pct": round(precision * 100, 2) if precision is not None else None,
+        "recall": round(recall, 4) if recall is not None else None,
+        "recall_pct": round(recall * 100, 2) if recall is not None else None,
+        "f1": round(f1, 4) if f1 is not None else None,
+        "f1_pct": round(f1 * 100, 2) if f1 is not None else None,
+        "acc_delta": round(accuracy - maj_acc, 4) if accuracy is not None else None,
+    }
 
 
 if "session_checks" not in st.session_state:
@@ -208,8 +205,8 @@ def set_example_sms(category: str):
 
 
 st.title("🛡️ SMS Spam Detector")
-tab_analyze, tab_eval, tab_about = st.tabs(
-    ["🔍 Analyze SMS", "📊 Baseline & Evaluation", "📘 Methodology & Team"]
+tab_analyze, tab_eval, tab_live, tab_about = st.tabs(
+    ["🔍 Analyze SMS", "📊 Evaluation", "📈 Analytics", "📘 Methodology & Team"]
 )
 
 # ==========================================
@@ -299,6 +296,12 @@ with tab_analyze:
                     "Still verify sensitive requests directly through official channels."
                 )
 
+            if res["confidence"] < 65.0:
+                st.warning(
+                    "**Low Confidence / Unsure:** Spam and Ham probabilities are relatively close for this message. "
+                    "Treat this prediction with extra caution and verify the sender directly."
+                )
+
             st.progress(min(100, max(0, int(round(res["confidence"])))))
             st.caption(
                 f"Spam Probability: **{res['spam_prob']}%** | Ham Probability: **{res['ham_prob']}%**"
@@ -360,32 +363,8 @@ with tab_analyze:
 # ==========================================
 with tab_eval:
     st.subheader("Model Evaluation vs. Majority-Class Baseline")
-    base_nb = bundle["nb_evaluation"]
+    nb = bundle["nb_evaluation"]
     maj = bundle["majority_baseline"]
-
-    include_live = st.toggle(
-        "Reflect live SMS analysis results in evaluation & charts",
-        value=True,
-        key="eval_include_live",
-    )
-
-    active_checks = st.session_state.session_checks if include_live else []
-    latest_item = st.session_state.last_result if include_live else None
-
-    nb = get_combined_evaluation(base_nb, active_checks)
-
-    if include_live and nb["live_total"] > 0:
-        latest_badge = ""
-        if latest_item and (latest_item.get("result") or {}).get("label"):
-            lbl = latest_item["result"]["label"].upper()
-            conf = latest_item["result"].get("confidence", 0)
-            latest_badge = f" · Latest check: **{lbl}** ({conf}%)"
-
-        st.info(
-            f"Reflecting **{nb['live_total']}** live SMS check(s) "
-            f"(**{nb['live_spam_preds']}** Spam, **{nb['live_ham_preds']}** Ham; "
-            f"**{nb['live_verified']}** with verified ground truth){latest_badge}."
-        )
 
     f1_status = "Target Achieved (0.90 or higher)" if nb["f1"] >= 0.90 else "Below 0.90 Target"
 
@@ -424,7 +403,7 @@ with tab_eval:
 
     col_cm, col_ds = st.columns(2, gap="medium")
     with col_cm:
-        st.markdown(f"#### Confusion Matrix ({nb['total_evaluated']} msgs)")
+        st.markdown(f"#### Confusion Matrix ({nb['total_held_out']} msgs)")
         cm_df = pd.DataFrame(
             {
                 "Pred: Ham": [f"TN: {nb['tn']}", f"FN: {nb['fn']}"],
@@ -438,25 +417,15 @@ with tab_eval:
         )
 
     with col_ds:
-        st.markdown("#### Class Distribution & Live Analysis Graph")
-        live_ham = sum(
-            1 for c in active_checks
-            if (c.get("result") or {}).get("label") == "ham"
-        )
-        live_spam = sum(
-            1 for c in active_checks
-            if (c.get("result") or {}).get("label") == "spam"
-        )
-
-        ham_c = bundle["dataset_ham_count"] + live_ham
-        spam_c = bundle["dataset_spam_count"] + live_spam
+        st.markdown("#### Dataset Class Distribution")
+        ham_c = bundle["dataset_ham_count"]
+        spam_c = bundle["dataset_spam_count"]
         total = ham_c + spam_c
 
         dist_df = pd.DataFrame(
             {
                 "Class": ["Ham (Legitimate)", "Spam"],
                 "Count": [ham_c, spam_c],
-                "Live Added": [live_ham, live_spam],
                 "Percentage": [
                     f"{(ham_c / total * 100):.1f}%" if total else "0%",
                     f"{(spam_c / total * 100):.1f}%" if total else "0%",
@@ -466,21 +435,27 @@ with tab_eval:
         st.dataframe(dist_df, hide_index=True, use_container_width=True)
 
         chart_df = pd.DataFrame(
-            {
-                "Dataset + Live": [ham_c, spam_c],
-                "Live Analyzed Only": [live_ham, live_spam],
-            },
+            {"Dataset Messages": [ham_c, spam_c]},
             index=["Ham (Legitimate)", "Spam"],
         )
         st.bar_chart(chart_df, use_container_width=True)
 
-    # Live Session Evaluation
+# ==========================================
+# TAB 3: LIVE STATS
+# ==========================================
+with tab_live:
+    st.subheader("Live Session Evaluation & Analytics")
+    maj = bundle["majority_baseline"]
+
+    live_checks = st.session_state.session_checks
     live = compute_live_metrics(
-        active_checks, bundle["dataset"], bundle["dataset_map"]
+        live_checks, bundle["dataset"], bundle["dataset_map"]
     )
-    if live["total_checked"] > 0:
-        st.divider()
-        st.markdown("#### Live Session Metrics")
+    live_eval = get_live_only_evaluation(live_checks, maj["accuracy"])
+
+    if live["total_checked"] == 0:
+        st.info("No live SMS checks recorded yet. Analyze messages in **🔍 Analyze SMS** to view live stats.")
+    else:
         s_r1_1, s_r1_2 = st.columns(2)
         s_r1_1.metric("Session Checks", live["total_checked"], f"{live['spam_count']} spam · {live['ham_count']} ham")
         s_r1_2.metric("Session Spam Rate", f"{live['spam_rate']}%")
@@ -493,9 +468,104 @@ with tab_eval:
             f"{live['correct_count']}/{live['verified_checks']} verified",
         )
 
+        st.divider()
+        live_f1_status = (
+            "Target Achieved (0.90 or higher)"
+            if live_eval["f1"] is not None and live_eval["f1"] >= 0.90
+            else ("Below 0.90 Target" if live_eval["f1"] is not None else "Label checks to compute F1")
+        )
+
+        l_r1_1, l_r1_2 = st.columns(2)
+        l_r1_1.metric(
+            "Accuracy",
+            f"{live_eval['accuracy']:.4f}" if live_eval["accuracy"] is not None else "N/A",
+            f"{live_eval['acc_delta']:+.4f} vs baseline" if live_eval["acc_delta"] is not None else f"{live_eval['live_verified']}/{live_eval['live_total']} verified",
+        )
+        l_r1_2.metric(
+            "F1-Score",
+            f"{live_eval['f1']:.4f}" if live_eval["f1"] is not None else "N/A",
+            live_f1_status,
+        )
+
+        l_r2_1, l_r2_2 = st.columns(2)
+        l_r2_1.metric(
+            "Precision (Spam)",
+            f"{live_eval['precision']:.4f}" if live_eval["precision"] is not None else "N/A",
+            f"{live_eval['fp']} False Positives",
+        )
+        l_r2_2.metric(
+            "Recall (Spam)",
+            f"{live_eval['recall']:.4f}" if live_eval["recall"] is not None else "N/A",
+            f"{live_eval['fn']} False Negatives",
+        )
+
+        st.markdown("#### Live Session vs. Majority-Class Baseline Comparison")
+        live_comp_df = pd.DataFrame(
+            [
+                {
+                    "Model": "Majority-Class Baseline (Held-Out Reference)",
+                    "Accuracy": f"{maj['accuracy']:.4f} ({maj['accuracy_pct']}%)",
+                    "Precision": f"{maj['precision']:.4f} ({maj['precision_pct']}%)",
+                    "Recall": f"{maj['recall']:.4f} ({maj['recall_pct']}%)",
+                    "F1-Score": f"{maj['f1']:.4f} ({maj['f1_pct']}%)",
+                    "FP": maj["fp"],
+                    "FN": maj["fn"],
+                },
+                {
+                    "Model": f"Live Session Predictions ({live_eval['live_verified']}/{live_eval['live_total']} verified)",
+                    "Accuracy": f"{live_eval['accuracy']:.4f} ({live_eval['accuracy_pct']}%)" if live_eval["accuracy"] is not None else "N/A",
+                    "Precision": f"{live_eval['precision']:.4f} ({live_eval['precision_pct']}%)" if live_eval["precision"] is not None else "N/A",
+                    "Recall": f"{live_eval['recall']:.4f} ({live_eval['recall_pct']}%)" if live_eval["recall"] is not None else "N/A",
+                    "F1-Score": f"{live_eval['f1']:.4f} ({live_eval['f1_pct']}%)" if live_eval["f1"] is not None else "N/A",
+                    "FP": live_eval["fp"],
+                    "FN": live_eval["fn"],
+                },
+            ]
+        )
+        st.dataframe(live_comp_df, hide_index=True, use_container_width=True)
+
+        l_col_cm, l_col_ds = st.columns(2, gap="medium")
+        with l_col_cm:
+            st.markdown(f"#### Live Confusion Matrix ({live_eval['live_verified']} verified msgs)")
+            live_cm_df = pd.DataFrame(
+                {
+                    "Pred: Ham": [f"TN: {live_eval['tn']}", f"FN: {live_eval['fn']}"],
+                    "Pred: Spam": [f"FP: {live_eval['fp']}", f"TP: {live_eval['tp']}"],
+                },
+                index=["Actual: Ham", "Actual: Spam"],
+            )
+            st.dataframe(live_cm_df, use_container_width=True)
+            st.caption(
+                f"False Positives = **{live_eval['fp']}** verified legitimate messages incorrectly classified as Spam."
+            )
+
+        with l_col_ds:
+            st.markdown("#### Live Analyzed Class Distribution Graph")
+            live_ham_only = live_eval["live_ham_preds"]
+            live_spam_only = live_eval["live_spam_preds"]
+            live_sum = live_ham_only + live_spam_only
+
+            live_dist_df = pd.DataFrame(
+                {
+                    "Class": ["Ham (Legitimate)", "Spam"],
+                    "Live Count": [live_ham_only, live_spam_only],
+                    "Live Share": [
+                        f"{(live_ham_only / live_sum * 100):.1f}%" if live_sum else "0%",
+                        f"{(live_spam_only / live_sum * 100):.1f}%" if live_sum else "0%",
+                    ],
+                }
+            )
+            st.dataframe(live_dist_df, hide_index=True, use_container_width=True)
+
+            live_chart_df = pd.DataFrame(
+                {"Live Analyzed Only": [live_ham_only, live_spam_only]},
+                index=["Ham (Legitimate)", "Spam"],
+            )
+            st.bar_chart(live_chart_df, use_container_width=True)
+
         st.markdown("#### Spam vs. Ham Probability Across Session Checks")
         prob_rows = []
-        chronological_checks = list(reversed(active_checks))
+        chronological_checks = list(reversed(live_checks))
 
         for idx, item in enumerate(chronological_checks, start=1):
             res = item.get("result") or {}
@@ -518,7 +588,7 @@ with tab_eval:
         )
 
 # ==========================================
-# TAB 3: METHODOLOGY & TEAM
+# TAB 4: METHODOLOGY & TEAM
 # ==========================================
 with tab_about:
     st.subheader("Project Overview & Proposed Methodology")
