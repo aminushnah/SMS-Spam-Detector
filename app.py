@@ -206,7 +206,7 @@ def set_example_sms(category: str):
 
 st.title("🛡️ SMS Spam Detector")
 tab_analyze, tab_eval, tab_live, tab_about = st.tabs(
-    ["🔍 Analyze SMS", "📊 Evaluation", "📈 Analytics", "📘 Methodology & Team"]
+    ["🔍 Analyze SMS", "📊 Baseline & Evaluation", "📈 Live Stats", "📘 Methodology & Team"]
 )
 
 # ==========================================

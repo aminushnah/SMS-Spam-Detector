@@ -44,6 +44,7 @@ A responsive Streamlit web application powered by **TF-IDF** vectorization and *
 │   └── fallback_sms.csv          # SMS dataset used to build/cache the model bundle
 ├── requirements.txt              # Python dependencies
 └── README.md
+<<<<<<< HEAD
 
 ```
 
@@ -98,3 +99,5 @@ streamlit run app.py
 <FollowUp label="Want me to generate a matching requirements.txt for this Streamlit app?" query="Generate a requirements.txt file for the SMS Spam Detector Streamlit app based on the imports and ML pipeline."/>
 
 ```
+=======
+>>>>>>> 437de70e3c0577b9b94ced16d5b7ab9216278b75
