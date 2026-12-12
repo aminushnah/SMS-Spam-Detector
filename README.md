@@ -94,10 +94,3 @@ streamlit run app.py
 | **Aqsa Ali** | `4504-FOC/BSSE/F22` | Collect and prepare the SMS dataset, perform text preprocessing, and explain the dataset and preprocessing stages. |
 | **Marriya Shamshad** | `4525-FOC/BSSE/F22` | Evaluate model performance, develop the Streamlit application interface, assist with testing, and support deployment. |
 
-```
-
-<FollowUp label="Want me to generate a matching requirements.txt for this Streamlit app?" query="Generate a requirements.txt file for the SMS Spam Detector Streamlit app based on the imports and ML pipeline."/>
-
-```
-=======
->>>>>>> 437de70e3c0577b9b94ced16d5b7ab9216278b75
