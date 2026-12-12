@@ -1,21 +1,46 @@
-# SMS Spam Detector
+# 🛡️ SMS Spam Detector
 
-**Department of Software Engineering, International Islamic University, Islamabad (IIUI)**  
-**Track:** Track B — Product
+A responsive Streamlit web application powered by **TF-IDF** vectorization and **Multinomial Naive Bayes** to classify SMS messages as **Spam** or **Ham** (legitimate), inspect influential n-gram features, and track live evaluation metrics and probability trends across a session.
 
-## Team Members
-- **Ushnah Amin** (`4495-FOC/BSSE/F22`) — Team Lead
-- **Aqsa Ali** (`4504-FOC/BSSE/F22`)
-- **Marriya Shamshad** (`4525-FOC/BSSE/F22`)
+---
 
-## Features Aligned with Project Proposal
-- **NLP Text Preprocessing:** Lowercasing, contraction expansion, URL/phone token normalization, currency normalization, punctuation cleaning, and stopword filtering applied uniformly across train, test, and prediction stages.
-- **TF-IDF Feature Extraction:** Unigram and bigram (`ngram_range=(1, 2)`) TF-IDF vectorization via `scikit-learn`.
-- **Stratified 80:20 Train-Test Split & Baseline:** Evaluates a `MultinomialNB` classifier against a majority-class `DummyClassifier` baseline on Accuracy, Precision, Recall, F1-score (targeting ≥ 0.90), and Confusion Matrix (tracking False Positives).
-- **Streamlit Web Application:** Interactive single-SMS analyzer with top n-gram feature explanations, example messages, live session history, and model evaluation dashboards.
+## ✨ Key Features
 
-## Run Locally
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
+* **Live SMS Classification (`🔍 Analyze SMS`)**
+  * Instant **Spam** vs. **Ham** predictions with confidence scores and class probability breakdown (`Spam Probability %` and `Ham Probability %`).
+  * One-click sample presets (*Prize Spam*, *Phishing Link*, *Bank OTP*, *Delivery*) plus custom text input up to 1,000 characters.
+  * Preprocessed text inspection and **Top Influential TF-IDF Features** table showing word/n-gram weights and signal direction.
+  * Session check history with manual ground-truth labeling (*Mark Ham* / *Mark Spam*) for messages not already in the dataset.
+* **Dynamic Baseline & Evaluation (`📊 Baseline & Evaluation`)**
+  * Compares **Multinomial Naive Bayes** against a **Majority-Class Baseline** across Accuracy, Precision, Recall, and F1-Score.
+  * Dynamically reflects live session checks, ground-truth labels, and history clears in metrics, class distribution counts, confusion matrix (when ground truth is resolved), and charts.
+  * Includes a **Class Distribution & Live Analysis Graph** (`st.bar_chart`) and a chronological **Spam vs. Ham Probability Across Session Checks** line chart (`st.line_chart`).
+  * Toggle (`Reflect live SMS analysis results in evaluation & charts`) to switch between live-updated views and held-out dataset evaluation.
+* **Methodology & Team (`📘 Methodology & Team`)**
+  * Documents the NLP preprocessing pipeline, TF-IDF bigram feature extraction, stratified 80:20 split, Multinomial Naive Bayes classifier, and team roles.
+
+---
+
+## 🧠 Methodology Overview
+
+1. **Text Preprocessing & NLP Normalization:** Lowercases text, expands English contractions, normalizes URLs (`urltoken`), phone numbers (`phonetoken`), and currency amounts, filters noise punctuation while keeping `!` and `?`, and removes stopwords consistently across training, evaluation, and inference.
+2. **TF-IDF Feature Extraction:** Extracts unigrams and bigrams (`ngram_range=(1, 2)`) to capture both single keywords and short phishing/promotional phrases.
+3. **Stratified 80:20 Split & Majority-Class Baseline:** Preserves class balance across train and test splits and benchmarks performance against a majority-class baseline.
+4. **Multinomial Naive Bayes Classification:** Estimates posterior class probabilities for **Spam** and **Ham** and surfaces top contributing features.
+
+---
+
+## 📁 Project Structure
+
+```text
+.
+├── app.py                        # Main Streamlit application (UI, state, evaluation & charts)
+├── spamshield_ml/
+│   ├── __init__.py
+│   ├── dataset_loader.py         # Dataset loading, stratified split & model bundle builder
+│   ├── metrics.py                # Evaluation, baseline & live session metric helpers
+│   └── model.py                  # Preprocessing, TF-IDF + Multinomial NB & inference logic
+├── data/
+│   └── fallback_sms.csv          # SMS dataset used to build/cache the model bundle
+├── requirements.txt              # Python dependencies
+└── README.md
