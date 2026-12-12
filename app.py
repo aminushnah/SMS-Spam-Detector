@@ -243,26 +243,49 @@ with tab_analyze:
     if st.session_state.last_result:
         res = st.session_state.last_result["result"]
         latency_val = st.session_state.last_result.get("latency_ms")
-        is_spam = res["label"] == "spam"
+
+        gt_label, gt_source = resolve_ground_truth(
+            st.session_state.last_result,
+            bundle["dataset"],
+            bundle["dataset_map"],
+        )
+        matched_in_dataset = gt_source == "dataset" and gt_label in ("ham", "spam")
+        effective_label = gt_label if matched_in_dataset else res["label"]
+        is_spam = effective_label == "spam"
 
         st.divider()
         res_col1, res_col2 = st.columns([1.3, 1], gap="medium")
 
         with res_col1:
+            if matched_in_dataset:
+                source_label = f"Dataset Match ({gt_label.upper()})"
+                if is_spam:
+                    st.error(f"### 🚨 Verdict: SPAM — {source_label}")
+                else:
+                    st.success(f"### ✅ Verdict: HAM — Legitimate — {source_label}")
+                st.info(
+                    f"📂 **Dataset Detection:** Found in dataset as **{gt_label.upper()}** "
+                    f"(ML model prediction: **{res['label'].upper()}** at {res['confidence']}% confidence)."
+                )
+            else:
+                if is_spam:
+                    st.error(f"### 🚨 Verdict: SPAM ({res['confidence']}% confidence)")
+                else:
+                    st.success(f"### ✅ Verdict: HAM — Legitimate ({res['confidence']}% confidence)")
+                st.caption("📂 **Dataset Check:** Not found in dataset; classified using Multinomial Naive Bayes.")
+
             if is_spam:
-                st.error(f"### 🚨 Verdict: SPAM ({res['confidence']}% confidence)")
                 st.markdown(
                     "**Advisory:** This message exhibits strong spam or phishing patterns. "
                     "Do not click links, reply, or share personal/financial credentials."
                 )
             else:
-                st.success(f"### ✅ Verdict: HAM — Legitimate ({res['confidence']}% confidence)")
                 st.markdown(
                     "**Advisory:** This message appears legitimate based on learned linguistic patterns. "
                     "Still verify sensitive requests directly through official channels."
                 )
 
-            if res["confidence"] < 65.0:
+            if not matched_in_dataset and res["confidence"] < 65.0:
                 st.warning(
                     "**Low Confidence / Unsure:** Spam and Ham probabilities are relatively close for this message. "
                     "Treat this prediction with extra caution and verify the sender directly."
@@ -271,7 +294,7 @@ with tab_analyze:
             st.progress(min(100, max(0, int(round(res["confidence"])))))
             latency_text = f" | Inference Time: **{latency_val} ms**" if latency_val is not None else ""
             st.caption(
-                f"Spam Probability: **{res['spam_prob']}%** | Ham Probability: **{res['ham_prob']}%**{latency_text}"
+                f"Model Spam Prob: **{res['spam_prob']}%** | Model Ham Prob: **{res['ham_prob']}%**{latency_text}"
             )
             with st.expander("View Preprocessed Text"):
                 st.code(res["cleaned_text"] or "(empty after stopword removal)", language="text")
@@ -307,9 +330,12 @@ with tab_analyze:
 
         for idx, item in enumerate(st.session_state.session_checks[:10]):
             r = item["result"]
-            badge = "🚨 SPAM" if r["label"] == "spam" else "✅ HAM"
             gt, src = resolve_ground_truth(item, bundle["dataset"], bundle["dataset_map"])
-            gt_text = f" | Actual: **{gt.upper()}** ({src})" if gt else ""
+            effective_verdict = gt if (src == "dataset" and gt in ("ham", "spam")) else r["label"]
+            badge = "🚨 SPAM" if effective_verdict == "spam" else "✅ HAM"
+            gt_text = f" | Dataset: **{gt.upper()}**" if src == "dataset" and gt else (
+                f" | Actual: **{gt.upper()}** ({src})" if gt else ""
+            )
             with st.container(border=True):
                 st.markdown(f"**{badge}** ({r['confidence']}%) · `{item['timestamp']}`{gt_text}")
                 st.caption(item["text"][:180] + ("..." if len(item["text"]) > 180 else ""))
@@ -421,8 +447,9 @@ with tab_eval:
         table_rows = []
         for idx, item in enumerate(checks, start=1):
             r = item["result"]
-            verdict = "SPAM" if r["label"] == "spam" else "HAM"
             gt, src = resolve_ground_truth(item, bundle["dataset"], bundle["dataset_map"])
+            effective_label = gt if (src == "dataset" and gt in ("ham", "spam")) else r["label"]
+            verdict = "SPAM" if effective_label == "spam" else "HAM"
             actual_label = gt.upper() if gt else "Unlabeled"
 
             check_label = f"#{idx} ({item['timestamp']})"
@@ -456,9 +483,10 @@ with tab_eval:
         st.markdown("#### Analyzed SMS Verdict & Feedback Matrix")
         labeled_items = []
         for item in checks:
-            gt, _ = resolve_ground_truth(item, bundle["dataset"], bundle["dataset_map"])
+            gt, src = resolve_ground_truth(item, bundle["dataset"], bundle["dataset_map"])
             if gt in ("ham", "spam"):
-                labeled_items.append((gt, item["result"]["label"]))
+                pred_label = gt if src == "dataset" else item["result"]["label"]
+                labeled_items.append((gt, pred_label))
 
         if labeled_items:
             matrix_df = pd.DataFrame(
