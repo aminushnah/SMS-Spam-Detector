@@ -7,14 +7,17 @@ def resolve_ground_truth(
     dataset: list[dict],
     dataset_map: dict[str, str],
 ) -> tuple[str | None, str | None]:
-    user_lbl = item.get("user_label")
+    raw_user_lbl = item.get("user_label")
+    user_lbl = raw_user_lbl.strip().lower() if isinstance(raw_user_lbl, str) else None
     if user_lbl in ("spam", "ham"):
         return user_lbl, "user"
 
     res = item.get("result") or {}
-    ds_lbl = res.get("ground_truth")
+    raw_ds_lbl = res.get("ground_truth")
+    ds_lbl = raw_ds_lbl.strip().lower() if isinstance(raw_ds_lbl, str) else None
     if ds_lbl is None:
-        ds_lbl = lookup_ground_truth(item.get("text", ""), dataset, dataset_map)
+        looked_up = lookup_ground_truth(item.get("text", ""), dataset, dataset_map)
+        ds_lbl = looked_up.strip().lower() if isinstance(looked_up, str) else None
 
     if ds_lbl in ("spam", "ham"):
         return ds_lbl, "dataset"
@@ -26,9 +29,9 @@ def compute_live_metrics(
     dataset: list[dict],
     dataset_map: dict[str, str],
 ) -> dict:
-    total_checked = len(session_checks)
     spam_count = ham_count = 0
     conf_sum = 0.0
+    valid_preds = 0
     spam_words: Counter[str] = Counter()
     ham_words: Counter[str] = Counter()
 
@@ -37,18 +40,25 @@ def compute_live_metrics(
 
     for item in session_checks:
         res = item.get("result") or {}
-        label = "spam" if res.get("label") == "spam" else "ham"
-        conf = float(res.get("confidence") or 0)
+        label = res.get("label")
+        if label not in ("spam", "ham"):
+            continue
+
+        valid_preds += 1
+        conf = float(res.get("confidence") or 0.0)
         conf_sum += conf
 
+        top_features = res.get("top_features") or []
         if label == "spam":
             spam_count += 1
-            for tf in res.get("top_features") or []:
-                spam_words[tf["word"]] += 1
+            for tf in top_features:
+                if isinstance(tf, dict) and tf.get("word"):
+                    spam_words[str(tf["word"])] += 1
         else:
             ham_count += 1
-            for tf in res.get("top_features") or []:
-                ham_words[tf["word"]] += 1
+            for tf in top_features:
+                if isinstance(tf, dict) and tf.get("word"):
+                    ham_words[str(tf["word"])] += 1
 
         gt, _ = resolve_ground_truth(item, dataset, dataset_map)
         if gt in ("spam", "ham"):
@@ -62,21 +72,24 @@ def compute_live_metrics(
             elif label == "ham" and gt == "spam":
                 fn += 1
 
-    spam_rate = round((spam_count / total_checked) * 100, 1) if total_checked else 0.0
-    avg_confidence = round(conf_sum / total_checked, 1) if total_checked else 0.0
+    spam_rate = round((spam_count / valid_preds) * 100, 1) if valid_preds else 0.0
+    avg_confidence = round(conf_sum / valid_preds, 1) if valid_preds else 0.0
 
     correct_count = tp + tn
-    accuracy = round((correct_count / verified_checks), 4) if verified_checks > 0 else None
-    precision = round((tp / (tp + fp)), 4) if (tp + fp) > 0 else None
-    recall = round((tp / (tp + fn)), 4) if (tp + fn) > 0 else None
-    f1 = (
-        round((2 * precision * recall) / (precision + recall), 4)
-        if (precision is not None and recall is not None and (precision + recall) > 0)
-        else (0.0 if (precision is not None and recall is not None) else None)
-    )
+    raw_acc = (correct_count / verified_checks) if verified_checks > 0 else None
+    raw_prec = (tp / (tp + fp)) if (tp + fp) > 0 else None
+    raw_rec = (tp / (tp + fn)) if (tp + fn) > 0 else None
+    if raw_prec is not None and raw_rec is not None:
+        raw_f1 = (
+            (2 * raw_prec * raw_rec) / (raw_prec + raw_rec)
+            if (raw_prec + raw_rec) > 0
+            else 0.0
+        )
+    else:
+        raw_f1 = None
 
     return {
-        "total_checked": total_checked,
+        "total_checked": valid_preds,
         "spam_count": spam_count,
         "ham_count": ham_count,
         "spam_rate": spam_rate,
@@ -89,8 +102,8 @@ def compute_live_metrics(
         "true_negatives": tn,
         "false_positives": fp,
         "false_negatives": fn,
-        "precision": precision,
-        "recall": recall,
-        "f1": f1,
-        "accuracy": accuracy,
+        "precision": round(raw_prec, 4) if raw_prec is not None else None,
+        "recall": round(raw_rec, 4) if raw_rec is not None else None,
+        "f1": round(raw_f1, 4) if raw_f1 is not None else None,
+        "accuracy": round(raw_acc, 4) if raw_acc is not None else None,
     }

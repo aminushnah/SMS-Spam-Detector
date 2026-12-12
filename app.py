@@ -134,14 +134,17 @@ def get_live_only_evaluation(session_checks: list[dict], maj_acc: float) -> dict
         else:
             tp += 1
 
-    accuracy = ((tn + tp) / live_verified) if live_verified else None
-    precision = (tp / (tp + fp)) if (tp + fp) else None
-    recall = (tp / (tp + fn)) if (tp + fn) else None
-    f1 = (
-        (2 * precision * recall / (precision + recall))
-        if (precision is not None and recall is not None and (precision + recall) > 0)
-        else (0.0 if (precision is not None and recall is not None) else None)
-    )
+    raw_acc = ((tn + tp) / live_verified) if live_verified else None
+    raw_prec = (tp / (tp + fp)) if (tp + fp) else None
+    raw_rec = (tp / (tp + fn)) if (tp + fn) else None
+    if raw_prec is not None and raw_rec is not None:
+        raw_f1 = (
+            (2 * raw_prec * raw_rec) / (raw_prec + raw_rec)
+            if (raw_prec + raw_rec) > 0
+            else 0.0
+        )
+    else:
+        raw_f1 = None
 
     return {
         "tn": tn,
@@ -152,15 +155,15 @@ def get_live_only_evaluation(session_checks: list[dict], maj_acc: float) -> dict
         "live_verified": live_verified,
         "live_spam_preds": live_spam_preds,
         "live_ham_preds": live_ham_preds,
-        "accuracy": round(accuracy, 4) if accuracy is not None else None,
-        "accuracy_pct": round(accuracy * 100, 2) if accuracy is not None else None,
-        "precision": round(precision, 4) if precision is not None else None,
-        "precision_pct": round(precision * 100, 2) if precision is not None else None,
-        "recall": round(recall, 4) if recall is not None else None,
-        "recall_pct": round(recall * 100, 2) if recall is not None else None,
-        "f1": round(f1, 4) if f1 is not None else None,
-        "f1_pct": round(f1 * 100, 2) if f1 is not None else None,
-        "acc_delta": round(accuracy - maj_acc, 4) if accuracy is not None else None,
+        "accuracy": round(raw_acc, 4) if raw_acc is not None else None,
+        "accuracy_pct": round(raw_acc * 100, 2) if raw_acc is not None else None,
+        "precision": round(raw_prec, 4) if raw_prec is not None else None,
+        "precision_pct": round(raw_prec * 100, 2) if raw_prec is not None else None,
+        "recall": round(raw_rec, 4) if raw_rec is not None else None,
+        "recall_pct": round(raw_rec * 100, 2) if raw_rec is not None else None,
+        "f1": round(raw_f1, 4) if raw_f1 is not None else None,
+        "f1_pct": round(raw_f1 * 100, 2) if raw_f1 is not None else None,
+        "acc_delta": round(raw_acc - maj_acc, 4) if raw_acc is not None else None,
     }
 
 
@@ -206,7 +209,7 @@ def set_example_sms(category: str):
 
 st.title("🛡️ SMS Spam Detector")
 tab_analyze, tab_eval, tab_live, tab_about = st.tabs(
-    ["🔍 Analyze SMS", "📊 Baseline & Evaluation", "📈 Live Stats", "📘 Methodology & Team"]
+    ["🔍 Analyze SMS", "📊 Evaluation", "📈 Live Analytics", "📘 Methodology & Team"]
 )
 
 # ==========================================
@@ -217,21 +220,21 @@ with tab_analyze:
 
     row1_c1, row1_c2 = st.columns(2)
     with row1_c1:
-        if st.button("🎁 Prize Spam", use_container_width=True):
+        if st.button("🎁 Prize Spam", width="stretch"):
             set_example_sms("prize")
             st.rerun()
     with row1_c2:
-        if st.button("🎣 Phishing Link", use_container_width=True):
+        if st.button("🎣 Phishing Link", width="stretch"):
             set_example_sms("phishing")
             st.rerun()
 
     row2_c1, row2_c2 = st.columns(2)
     with row2_c1:
-        if st.button("🔐 Bank OTP", use_container_width=True):
+        if st.button("🔐 Bank OTP", width="stretch"):
             set_example_sms("otp")
             st.rerun()
     with row2_c2:
-        if st.button("📦 Delivery", use_container_width=True):
+        if st.button("📦 Delivery", width="stretch"):
             set_example_sms("delivery")
             st.rerun()
 
@@ -246,9 +249,9 @@ with tab_analyze:
     # 50/50 split on desktop
     btn_col1, btn_col2 = st.columns([1, 1], gap="small")
     with btn_col1:
-        analyze_clicked = st.button("Analyze Message", type="primary", use_container_width=True)
+        analyze_clicked = st.button("Analyze Message", type="primary", width="stretch")
     with btn_col2:
-        if st.button("Clear", use_container_width=True):
+        if st.button("Clear", width="stretch"):
             st.session_state.sms_text_input = ""
             st.session_state.last_result = None
             st.rerun()
@@ -258,6 +261,7 @@ with tab_analyze:
         if not cleaned_input:
             st.warning("Please enter an SMS message before analyzing.")
         else:
+            start_perf = time.perf_counter()
             result = classify_message(
                 bundle["vectorizer"],
                 bundle["classifier"],
@@ -265,10 +269,12 @@ with tab_analyze:
                 dataset=bundle["dataset"],
                 dataset_map=bundle["dataset_map"],
             )
+            elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 1)
             entry = {
                 "id": str(uuid.uuid4()),
                 "text": cleaned_input,
                 "timestamp": time.strftime("%H:%M:%S"),
+                "latency_ms": elapsed_ms,
                 "result": result,
                 "user_label": None,
             }
@@ -277,6 +283,7 @@ with tab_analyze:
 
     if st.session_state.last_result:
         res = st.session_state.last_result["result"]
+        latency_val = st.session_state.last_result.get("latency_ms")
         is_spam = res["label"] == "spam"
 
         st.divider()
@@ -303,8 +310,9 @@ with tab_analyze:
                 )
 
             st.progress(min(100, max(0, int(round(res["confidence"])))))
+            latency_text = f" | Inference Time: **{latency_val} ms**" if latency_val is not None else ""
             st.caption(
-                f"Spam Probability: **{res['spam_prob']}%** | Ham Probability: **{res['ham_prob']}%**"
+                f"Spam Probability: **{res['spam_prob']}%** | Ham Probability: **{res['ham_prob']}%**{latency_text}"
             )
             with st.expander("View Preprocessed Text"):
                 st.code(res["cleaned_text"] or "(empty after stopword removal)", language="text")
@@ -322,7 +330,7 @@ with tab_analyze:
                         for f in res["top_features"]
                     ]
                 )
-                st.dataframe(feat_df, hide_index=True, use_container_width=True)
+                st.dataframe(feat_df, hide_index=True, width="stretch")
             else:
                 st.info("No known vocabulary features matched this text.")
 
@@ -333,7 +341,7 @@ with tab_analyze:
         with hist_head_col:
             st.subheader(f"Session Check History ({len(st.session_state.session_checks)})")
         with hist_btn_col:
-            if st.button("Clear History", use_container_width=True):
+            if st.button("Clear History", width="stretch"):
                 st.session_state.session_checks = []
                 st.session_state.last_result = None
                 st.rerun()
@@ -350,11 +358,11 @@ with tab_analyze:
                 if src != "dataset":
                     b1, b2 = st.columns(2)
                     with b1:
-                        if st.button("Mark Ham", key=f"ham_{item['id']}_{idx}", use_container_width=True):
+                        if st.button("Mark Ham", key=f"ham_{item['id']}_{idx}", width="stretch"):
                             item["user_label"] = "ham"
                             st.rerun()
                     with b2:
-                        if st.button("Mark Spam", key=f"spam_{item['id']}_{idx}", use_container_width=True):
+                        if st.button("Mark Spam", key=f"spam_{item['id']}_{idx}", width="stretch"):
                             item["user_label"] = "spam"
                             st.rerun()
 
@@ -399,7 +407,7 @@ with tab_eval:
             },
         ]
     )
-    st.dataframe(comp_df, hide_index=True, use_container_width=True)
+    st.dataframe(comp_df, hide_index=True, width="stretch")
 
     col_cm, col_ds = st.columns(2, gap="medium")
     with col_cm:
@@ -411,7 +419,7 @@ with tab_eval:
             },
             index=["Actual: Ham", "Actual: Spam"],
         )
-        st.dataframe(cm_df, use_container_width=True)
+        st.dataframe(cm_df, width="stretch")
         st.caption(
             f"False Positives = **{nb['fp']}** legitimate messages incorrectly classified as Spam."
         )
@@ -432,13 +440,13 @@ with tab_eval:
                 ],
             }
         )
-        st.dataframe(dist_df, hide_index=True, use_container_width=True)
+        st.dataframe(dist_df, hide_index=True, width="stretch")
 
         chart_df = pd.DataFrame(
             {"Dataset Messages": [ham_c, spam_c]},
             index=["Ham (Legitimate)", "Spam"],
         )
-        st.bar_chart(chart_df, use_container_width=True)
+        st.bar_chart(chart_df, width="stretch")
 
 # ==========================================
 # TAB 3: LIVE STATS
@@ -456,6 +464,14 @@ with tab_live:
     if live["total_checked"] == 0:
         st.info("No live SMS checks recorded yet. Analyze messages in **🔍 Analyze SMS** to view live stats.")
     else:
+        unverified_count = live["total_checked"] - live["verified_checks"]
+        if live["verified_checks"] < 10:
+            st.caption(
+                f"Note: Only **{live['verified_checks']}** live check(s) have ground truth verified "
+                f"(**{unverified_count}** unverified). Small live samples can produce `1.0000` or `0.0000` easily—"
+                "refer to **📊 Evaluation** for full held-out test performance."
+            )
+
         s_r1_1, s_r1_2 = st.columns(2)
         s_r1_1.metric("Session Checks", live["total_checked"], f"{live['spam_count']} spam · {live['ham_count']} ham")
         s_r1_2.metric("Session Spam Rate", f"{live['spam_rate']}%")
@@ -463,9 +479,13 @@ with tab_live:
         s_r2_1, s_r2_2 = st.columns(2)
         s_r2_1.metric("Avg Confidence", f"{live['avg_confidence']}%")
         s_r2_2.metric(
-            "Verified Session Accuracy",
-            f"{live['accuracy']:.4f}" if live["accuracy"] is not None else "N/A",
-            f"{live['correct_count']}/{live['verified_checks']} verified",
+            "Verified Checks",
+            f"{live['verified_checks']}/{live['total_checked']}",
+            (
+                f"Acc: {live['accuracy']:.4f} ({live['correct_count']} right)"
+                if live["accuracy"] is not None
+                else "Mark labels or test dataset SMS"
+            ),
         )
 
         st.divider()
@@ -477,26 +497,30 @@ with tab_live:
 
         l_r1_1, l_r1_2 = st.columns(2)
         l_r1_1.metric(
-            "Accuracy",
+            "Live Accuracy (Verified)",
             f"{live_eval['accuracy']:.4f}" if live_eval["accuracy"] is not None else "N/A",
-            f"{live_eval['acc_delta']:+.4f} vs baseline" if live_eval["acc_delta"] is not None else f"{live_eval['live_verified']}/{live_eval['live_total']} verified",
+            (
+                f"{live_eval['acc_delta']:+.4f} vs held-out baseline (n={live_eval['live_verified']})"
+                if live_eval["acc_delta"] is not None
+                else f"{live_eval['live_verified']}/{live_eval['live_total']} verified"
+            ),
         )
         l_r1_2.metric(
-            "F1-Score",
+            "Live F1-Score (Spam)",
             f"{live_eval['f1']:.4f}" if live_eval["f1"] is not None else "N/A",
-            live_f1_status,
+            f"{live_f1_status} · n={live_eval['live_verified']}" if live_eval["f1"] is not None else live_f1_status,
         )
 
         l_r2_1, l_r2_2 = st.columns(2)
         l_r2_1.metric(
             "Precision (Spam)",
             f"{live_eval['precision']:.4f}" if live_eval["precision"] is not None else "N/A",
-            f"{live_eval['fp']} False Positives",
+            f"TP={live_eval['tp']}, FP={live_eval['fp']}",
         )
         l_r2_2.metric(
             "Recall (Spam)",
             f"{live_eval['recall']:.4f}" if live_eval["recall"] is not None else "N/A",
-            f"{live_eval['fn']} False Negatives",
+            f"TP={live_eval['tp']}, FN={live_eval['fn']}",
         )
 
         st.markdown("#### Live Session vs. Majority-Class Baseline Comparison")
@@ -522,7 +546,7 @@ with tab_live:
                 },
             ]
         )
-        st.dataframe(live_comp_df, hide_index=True, use_container_width=True)
+        st.dataframe(live_comp_df, hide_index=True, width="stretch")
 
         l_col_cm, l_col_ds = st.columns(2, gap="medium")
         with l_col_cm:
@@ -534,7 +558,7 @@ with tab_live:
                 },
                 index=["Actual: Ham", "Actual: Spam"],
             )
-            st.dataframe(live_cm_df, use_container_width=True)
+            st.dataframe(live_cm_df, width="stretch")
             st.caption(
                 f"False Positives = **{live_eval['fp']}** verified legitimate messages incorrectly classified as Spam."
             )
@@ -555,13 +579,13 @@ with tab_live:
                     ],
                 }
             )
-            st.dataframe(live_dist_df, hide_index=True, use_container_width=True)
+            st.dataframe(live_dist_df, hide_index=True, width="stretch")
 
             live_chart_df = pd.DataFrame(
                 {"Live Analyzed Only": [live_ham_only, live_spam_only]},
                 index=["Ham (Legitimate)", "Spam"],
             )
-            st.bar_chart(live_chart_df, use_container_width=True)
+            st.bar_chart(live_chart_df, width="stretch")
 
         st.markdown("#### Spam vs. Ham Probability Across Session Checks")
         prob_rows = []
@@ -584,7 +608,7 @@ with tab_live:
         prob_df = pd.DataFrame(prob_rows).set_index("SMS Check")
         st.line_chart(
             prob_df[["Spam Probability (%)", "Ham Probability (%)"]],
-            use_container_width=True,
+            width="stretch",
         )
 
 # ==========================================
@@ -622,4 +646,13 @@ with tab_about:
             },
         ]
     )
-    st.dataframe(team_df, hide_index=True, use_container_width=True)
+    st.dataframe(team_df, hide_index=True, width="stretch")
+
+    st.markdown(
+        """
+### Reproducibility, Limitations & AI-Use Statement
+* **Reproducibility:** Train/test splitting (`test_size=0.20`, `stratify=labels`, `random_state=42`) and baseline evaluation run deterministically prior to TF-IDF fitting (`ngram_range=(1, 2)`, `sublinear_tf=True`) and `MultinomialNB(alpha=0.5)` training.
+* **Limitations & Responsible Use:** Statistical n-gram models can misclassify short, ambiguous, or novel phishing texts, and low-confidence predictions (`< 65%`) should be verified independently. No personal phone numbers or private messages are stored permanently by the classifier.
+* **AI-Use Statement:** Generative AI tools were used to assist with code drafting, UI/layout refinement, and debugging suggestions; all code, evaluation results, and analysis are reviewed, tested, and understood by the team.
+        """
+    )

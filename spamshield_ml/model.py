@@ -1,4 +1,3 @@
-import numpy as np
 from sklearn.dummy import DummyClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
@@ -11,18 +10,11 @@ def lookup_ground_truth(text: str, dataset: list[dict], dataset_map: dict[str, s
     norm_input = normalize_for_lookup(text)
     if not norm_input:
         return None
-    if norm_input in dataset_map:
-        return dataset_map[norm_input]
-
-    for entry in dataset:
-        norm_entry = normalize_for_lookup(entry["text"])
-        if not norm_entry:
-            continue
-        min_len = min(len(norm_input), len(norm_entry))
-        max_len = max(len(norm_input), len(norm_entry))
-        if max_len > 0 and (min_len / max_len) > 0.85:
-            if norm_input in norm_entry or norm_entry in norm_input:
-                return entry["label"]
+    label = dataset_map.get(norm_input)
+    if isinstance(label, str):
+        cleaned_lbl = label.strip().lower()
+        if cleaned_lbl in ("spam", "ham"):
+            return cleaned_lbl
     return None
 
 
@@ -54,8 +46,11 @@ def train_and_evaluate_pipeline(records: list[dict], random_state: int = 42) -> 
     Stratified 80:20 train-test split, TF-IDF (unigram + bigram) feature extraction,
     Majority-Class baseline comparison, and Multinomial Naive Bayes training.
     """
-    texts = [r["text"] for r in records]
-    labels = [1 if r["label"] == "spam" else 0 for r in records]
+    valid_records = [
+        r for r in records if isinstance(r, dict) and r.get("label") in ("spam", "ham")
+    ]
+    texts = [r["text"] for r in valid_records]
+    labels = [1 if r["label"] == "spam" else 0 for r in valid_records]
 
     X_train_raw, X_test_raw, y_train, y_test = train_test_split(
         texts,
@@ -96,6 +91,7 @@ def train_and_evaluate_pipeline(records: list[dict], random_state: int = 42) -> 
         "train_size": len(X_train_raw),
         "test_size": len(X_test_raw),
         "vocab_size": len(vectorizer.vocabulary_),
+        "random_state": random_state,
     }
 
 
